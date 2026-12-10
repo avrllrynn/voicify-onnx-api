@@ -1,52 +1,65 @@
-"""Slim FastAPI server using ONNX models only. No PyTorch or Whisper required."""
+"""Slim API for free hosting: voice check only, using ONNX models (no PyTorch, no text check)."""
 import os
 import tempfile
+from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, UploadFile, File, HTTPException
-from fastapi.responses import JSONResponse
 import uvicorn
+from fastapi import FastAPI, File, HTTPException, UploadFile
 
 from inference_v14_onnx import EnsembleONNX, InvalidAudioError
 
-app = FastAPI(title="Voicify Audio Analysis", version="v14-onnx")
-ensemble = None
+MAX_BYTES = 10 * 1024 * 1024
+EXTENSIONS = {".wav", ".mp3", ".mpeg", ".ogg", ".opus", ".m4a", ".aac", ".flac", ".webm"}
+state = {}
 
 
-@app.on_event("startup")
-async def load_model():
-    global ensemble
-    try:
-        ensemble = EnsembleONNX.load()
-    except Exception as e:
-        raise RuntimeError(f"Failed to load ONNX models: {e}") from e
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    state["ensemble"] = EnsembleONNX.load()
+    yield
+    state.clear()
 
 
-@app.post("/api/analyze")
-async def analyze(file: UploadFile = File(...)):
-    """Analyze uploaded audio file."""
-    if not ensemble:
-        raise HTTPException(status_code=500, detail="Models not loaded")
-
-    try:
-        with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
-            content = await file.read()
-            tmp.write(content)
-            tmp.flush()
-            result = ensemble.analyze_path(tmp.name)
-            Path(tmp.name).unlink()
-
-        return JSONResponse(result)
-    except InvalidAudioError as e:
-        raise HTTPException(status_code=400, detail=str(e))
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Analysis failed: {str(e)}")
+app = FastAPI(title="Voicify v14 detector (ONNX)", lifespan=lifespan)
 
 
-@app.get("/api/health")
-async def health():
-    """Health check."""
-    return {"status": "ok", "version": "v14-onnx"}
+def read_upload(audio: UploadFile) -> tuple[bytes, str]:
+    suffix = Path(audio.filename or "").suffix.lower()
+    if suffix not in EXTENSIONS:
+        raise HTTPException(415, "Unsupported audio format. Use WAV, MP3, OGG, OPUS, M4A, FLAC or WEBM.")
+    data = audio.file.read(MAX_BYTES + 1)
+    if not data:
+        raise HTTPException(400, "The uploaded audio file is empty.")
+    if len(data) > MAX_BYTES:
+        raise HTTPException(413, "Audio file exceeds the 10 MB limit.")
+    return data, suffix
+
+
+@app.get("/health")
+def health():
+    cfg = state["ensemble"].config
+    return {"status": "ok", "model_version": cfg["model_version"], "models": len(cfg["folds"]),
+            "threshold": cfg["threshold"], "uncertain_band": cfg["uncertain_band"],
+            "min_seconds": cfg["min_seconds"], "max_seconds": cfg["max_seconds"],
+            "text_cues_available": False}
+
+
+@app.post("/analyze")
+def analyze(audio: UploadFile = File(...)):
+    data, suffix = read_upload(audio)
+    with tempfile.TemporaryDirectory(prefix="voicify-") as tmp:
+        path = Path(tmp) / f"upload{suffix}"
+        path.write_bytes(data)
+        try:
+            return state["ensemble"].analyze_path(path)
+        except InvalidAudioError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+
+@app.post("/analyze-text")
+def analyze_text(audio: UploadFile = File(...)):
+    raise HTTPException(404, "The text check is not available on the free online version.")
 
 
 if __name__ == "__main__":
