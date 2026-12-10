@@ -1,17 +1,22 @@
-"""Slim API for free hosting: voice check only, using ONNX models (no PyTorch, no text check)."""
+"""Slim API for free hosting (512 MB): ONNX voice check plus the Beta text check, no PyTorch."""
 import os
 import tempfile
+import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
 
+import numpy as np
 import uvicorn
 from fastapi import FastAPI, File, HTTPException, UploadFile
 
-from inference_v14_onnx import EnsembleONNX, InvalidAudioError
+import audio_features as af
+import text_cues_onnx
+from inference_v14_onnx import EnsembleONNX, InvalidAudioError, decode
 
 MAX_BYTES = 10 * 1024 * 1024
 EXTENSIONS = {".wav", ".mp3", ".mpeg", ".ogg", ".opus", ".m4a", ".aac", ".flac", ".webm"}
 state = {}
+text_lock = threading.Lock()
 
 
 @asynccontextmanager
@@ -42,7 +47,7 @@ def health():
     return {"status": "ok", "model_version": cfg["model_version"], "models": len(cfg["folds"]),
             "threshold": cfg["threshold"], "uncertain_band": cfg["uncertain_band"],
             "min_seconds": cfg["min_seconds"], "max_seconds": cfg["max_seconds"],
-            "text_cues_available": False}
+            "text_cues_available": True}
 
 
 @app.post("/analyze")
@@ -59,7 +64,29 @@ def analyze(audio: UploadFile = File(...)):
 
 @app.post("/analyze-text")
 def analyze_text(audio: UploadFile = File(...)):
-    raise HTTPException(404, "The text check is not available on the free online version.")
+    """Transcript and scam-script similarity. Advisory only, it never changes the voice result."""
+    data, suffix = read_upload(audio)
+    cfg = state["ensemble"].config
+    with tempfile.TemporaryDirectory(prefix="voicify-") as tmp:
+        path = Path(tmp) / f"upload{suffix}"
+        path.write_bytes(data)
+        try:
+            waveform = decode(path)
+        except InvalidAudioError as exc:
+            raise HTTPException(400, str(exc)) from exc
+    duration = len(waveform) / af.SR
+    if duration < cfg["min_seconds"]:
+        raise HTTPException(400, f"Audio is too short ({duration:.1f} s). Please use at least 1 second of speech.")
+    if duration > cfg["max_seconds"] + 0.5:
+        raise HTTPException(400, f"Audio is too long ({duration:.1f} s). Please trim it to 30 seconds or less.")
+    # One text check at a time; each step runs in its own process to stay under 512 MB.
+    with text_lock, tempfile.TemporaryDirectory(prefix="voicify-") as tmp:
+        audio_npy = Path(tmp) / "audio.npy"
+        np.save(audio_npy, waveform)
+        try:
+            return text_cues_onnx.analyze(audio_npy)
+        except Exception as exc:
+            raise HTTPException(503, "The text check could not run. Please try again.") from exc
 
 
 if __name__ == "__main__":

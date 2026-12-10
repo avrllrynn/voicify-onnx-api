@@ -6,4 +6,7 @@ imageio-ffmpeg
 fastapi
 uvicorn[standard]
 python-multipart
-onnxruntime==1.18.1
+onnxruntime==1.19.2
+faster-whisper==1.2.1
+tokenizers
+huggingface_hub

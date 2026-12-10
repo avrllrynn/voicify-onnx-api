@@ -9,6 +9,7 @@ import numpy as np
 import onnxruntime as rt
 
 import audio_features as af
+import logmel_np
 
 CNN_DIR = Path(__file__).resolve().parent
 HANDOFF = Path(os.environ.get("VOICIFY_HANDOFF_DIR", CNN_DIR / "handoff_v14_onnx"))
@@ -59,7 +60,10 @@ class EnsembleONNX:
         config = json.loads(config_path.read_text(encoding="utf-8"))
 
         norms = [tuple(n) for n in json.loads((handoff / "norms.json").read_text())]
-        sessions = [rt.InferenceSession(str(handoff / f["file"].replace(".pt", ".onnx"))) for f in config["folds"]]
+        opts = rt.SessionOptions()
+        opts.enable_cpu_mem_arena = False  # lower memory on the 512 MB free plan
+        opts.intra_op_num_threads = int(os.environ.get("VOICIFY_CPU_THREADS", "2"))
+        sessions = [rt.InferenceSession(str(handoff / f["file"].replace(".pt", ".onnx")), opts) for f in config["folds"]]
         return cls(sessions, norms, config)
 
     def score_logmels(self, logmels: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -95,7 +99,7 @@ class EnsembleONNX:
             raise InvalidAudioError(
                 f"Audio is too long ({duration:.1f} s). Please trim it to {cfg['max_seconds']:.0f} seconds or less.")
 
-        model_scores, slice_scores = self.score_logmels(af.recording_to_logmels(waveform))
+        model_scores, slice_scores = self.score_logmels(logmel_np.recording_to_logmels(waveform))
         score = float(model_scores.mean())
         decision = self.decide(score)
 
