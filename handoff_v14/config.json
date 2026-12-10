@@ -1,0 +1,57 @@
+{
+  "model_version": "v14-loso-ensemble",
+  "description": "Mean P(fake) of 5 leave-one-speaker-out CNN+LSTM fold models (3 s log-mel slices, averaged per recording).",
+  "folds": [
+    {
+      "file": "fold_S01.pt",
+      "held_out_speaker": "S01",
+      "sha256": "8532c2d21beeb3d70cc958741aa1cc996014b3527ffe1958e44dcfa62b097627"
+    },
+    {
+      "file": "fold_S02.pt",
+      "held_out_speaker": "S02",
+      "sha256": "813dcc6e67d24a413150c8ad4621b89e6e619d3a6c09352b7d219f9c1acbf109"
+    },
+    {
+      "file": "fold_S03.pt",
+      "held_out_speaker": "S03",
+      "sha256": "5c98a7fa5c61f4a6bd429702c44e40e24f81a0078f4c5189b2f3f4d29e23bd4a"
+    },
+    {
+      "file": "fold_S04.pt",
+      "held_out_speaker": "S04",
+      "sha256": "7fd8165440882ab38073667878031356a4c205b36d895dccfd6dd0481916afcd"
+    },
+    {
+      "file": "fold_S05.pt",
+      "held_out_speaker": "S05",
+      "sha256": "2abe8fc42d2684744f33171dbd200cc036cbfc347abd391d4d299967d181eaf4"
+    }
+  ],
+  "threshold": 0.32951510697603226,
+  "threshold_rule": "pooled out-of-fold threshold, frozen before the S06/S07 test",
+  "uncertain_band": [
+    0.25,
+    0.45
+  ],
+  "uncertain_band_note": "Display rule chosen after the S06/S07 test: scores in [0.25, 0.45] are shown as 'needs verification'. The official test result (93.8%) uses the single threshold.",
+  "min_seconds": 1.0,
+  "max_seconds": 30.0,
+  "sample_rate": 16000,
+  "test_result": {
+    "set": "new speakers S06+S07, 24 WhatsApp pairs",
+    "accuracy": 0.9375,
+    "auroc": 0.9965,
+    "tn_fp_fn_tp": [
+      21,
+      3,
+      0,
+      24
+    ]
+  },
+  "limitations": [
+    "English speech only",
+    "AI voices tested: Piper (Lessac) and Microsoft Edge TTS; voice cloning (e.g. ElevenLabs, XTTS-v2, OpenVoice) untested",
+    "Only 7 real speakers in WhatsApp calibration and testing"
+  ]
+}
