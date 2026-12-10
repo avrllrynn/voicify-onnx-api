@@ -58,23 +58,8 @@ class EnsembleONNX:
         config_path = CNN_DIR / "handoff_v14" / "config.json"
         config = json.loads(config_path.read_text(encoding="utf-8"))
 
-        sessions, norms = [], []
-        for fold in config["folds"]:
-            onnx_path = handoff / fold["file"].replace(".pt", ".onnx")
-            print(f"Loading {onnx_path.name}...")
-            sess = rt.InferenceSession(str(onnx_path))
-            sessions.append(sess)
-            norms.append((float(np.ravel(config.get("norms", [[0, 1]] * 5))[0]), 1.0))
-
-        # Load norms from PyTorch checkpoints (we need them for normalization)
-        import torch
-        for i, fold in enumerate(config["folds"]):
-            pt_path = CNN_DIR / "handoff_v14" / fold["file"]
-            ck = torch.load(pt_path, map_location="cpu", weights_only=True)
-            mean = float(np.ravel(ck["mean"])[0])
-            std = float(np.ravel(ck["std"])[0])
-            norms[i] = (mean, std)
-
+        norms = [tuple(n) for n in json.loads((handoff / "norms.json").read_text())]
+        sessions = [rt.InferenceSession(str(handoff / f["file"].replace(".pt", ".onnx"))) for f in config["folds"]]
         return cls(sessions, norms, config)
 
     def score_logmels(self, logmels: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
